@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 
 refresh_uv_token() {
-    local CONFIG_FILE="$XDG_CONFIG_HOME/uv/codeartifact"
-    local TOKEN_CACHE="$XDG_CACHE_HOME/uv/codeartifact-token"
+    local CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/uv/codeartifact"
+    local TOKEN_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/uv/codeartifact-token"
+    local DOMAIN PROFILE OWNER NEW_TOKEN last_mod now
 
     # 1. Load config (DOMAIN, PROFILE, OWNER)
     if [[ -f "$CONFIG_FILE" ]]; then
