@@ -42,14 +42,14 @@ refresh_uv_token() {
         --query authorizationToken \
         --output text 2>/dev/null)
 
-    # 5. Save and Export
-    if [[ $? -eq 0 && -n "$NEW_TOKEN" ]]; then
-        mkdir -p "$(dirname "$TOKEN_CACHE")"
-        echo "$NEW_TOKEN" > "$TOKEN_CACHE"
-        export UV_AUTH_TOKEN_CODEARTIFACT="aws:$NEW_TOKEN"
-        export UV_INDEX_CODEARTIFACT_USERNAME="aws"
-        export UV_INDEX_CODEARTIFACT_PASSWORD="$NEW_TOKEN"
     fi
+
+    # 5. Save (readable only by you) and Export
+    mkdir -p "$(dirname "$TOKEN_CACHE")"
+    (umask 077; printf '%s' "$NEW_TOKEN" > "$TOKEN_CACHE")
+    chmod 600 "$TOKEN_CACHE"
+    export UV_INDEX_CODEARTIFACT_USERNAME="aws"
+    export UV_INDEX_CODEARTIFACT_PASSWORD="$NEW_TOKEN"
 }
 
 refresh_uv_token
