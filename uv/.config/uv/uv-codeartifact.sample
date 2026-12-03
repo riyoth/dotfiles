@@ -1,8 +1,18 @@
 # CodeArtifact Configuration
 # For uv-codeartifact script
-# Put in ~/.config/uv
+# Put in ~/.config/uv/codeartifact
 
-# Code artifact domaine
+# CodeArtifact domain
 DOMAIN=""
 # AWS profile to use
 PROFILE=""
+# AWS account ID that owns the domain (required when PIP_INDEXES is set)
+OWNER=""
+# Optional: defaults to us-east-1
+REGION="us-east-1"
+# Names of the [[index]] entries in uv.toml that should get the token
+INDEXES=("codeartifact")
+# Optional: CodeArtifact repository names for pip (PIP_INDEX_URL / PIP_EXTRA_INDEX_URL).
+# The first is the main index, the others are extras. Note that pip has no
+# index priority: it picks the highest version across all of them.
+PIP_INDEXES=()

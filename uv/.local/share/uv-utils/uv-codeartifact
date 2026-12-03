@@ -1,53 +1,85 @@
 #!/usr/bin/env bash
+# Sourced (from bash or zsh): exports CodeArtifact credentials for the uv
+# indexes listed in INDEXES in ~/.config/uv/codeartifact.
 
 refresh_uv_token() {
     local CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/uv/codeartifact"
     local TOKEN_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/uv/codeartifact-token"
-    local DOMAIN PROFILE OWNER NEW_TOKEN last_mod now
+    local DOMAIN PROFILE OWNER REGION TOKEN last_mod now index var
+    local -a INDEXES PIP_INDEXES
 
-    # 1. Load config (DOMAIN, PROFILE, OWNER)
+    # 1. Load config (DOMAIN, PROFILE, OWNER, REGION, INDEXES, PIP_INDEXES)
     if [[ -f "$CONFIG_FILE" ]]; then
         source "$CONFIG_FILE"
     else
         return 1
     fi
+    REGION="${REGION:-us-east-1}"
+    (( ${#INDEXES[@]} )) || INDEXES=("codeartifact")
 
     # 2. Fast Path: Read from cache if it's < 11 hours old
     if [[ -s "$TOKEN_CACHE" ]]; then
         last_mod=$(stat -f %m "$TOKEN_CACHE")
         now=$(date +%s)
         if (( now - last_mod < 39600 )); then
-            export UV_INDEX_CODEARTIFACT_USERNAME="aws"
-            export UV_INDEX_CODEARTIFACT_PASSWORD="$(<"$TOKEN_CACHE")"
-            return 0
+            TOKEN="$(<"$TOKEN_CACHE")"
         fi
     fi
 
-    # 3. Slow Path: Check if SSO session is actually active before fetching
-    # We use 'sts get-caller-identity' as a quick, low-overhead check
-    if ! aws sts get-caller-identity --profile "$PROFILE" &>/dev/null; then
-        echo "⚠️  AWS SSO session expired for profile '$PROFILE'. Run 'aws sso login --profile $PROFILE'." >&2
-        return 1
+    if [[ -z "$TOKEN" ]]; then
+        # 3. Slow Path: Check if SSO session is actually active before fetching
+        # We use 'sts get-caller-identity' as a quick, low-overhead check
+        if ! aws sts get-caller-identity --profile "$PROFILE" &>/dev/null; then
+            echo "⚠️  AWS SSO session expired for profile '$PROFILE'. Run 'aws sso login --profile $PROFILE'." >&2
+            return 1
+        fi
+
+        # 4. Fetch New Token (assigned separately from `local` so a failing aws command isn't masked)
+        if ! TOKEN=$(aws codeartifact get-authorization-token \
+            --domain "$DOMAIN" \
+            --profile "$PROFILE" \
+            --region "$REGION" \
+            ${OWNER:+--domain-owner "$OWNER"} \
+            --query authorizationToken \
+            --output text 2>/dev/null) || [[ -z "$TOKEN" ]]; then
+            echo "⚠️  Could not get a CodeArtifact token for domain '$DOMAIN' (profile '$PROFILE')." >&2
+            return 1
+        fi
+
+        # 5. Save (readable only by you)
+        mkdir -p "$(dirname "$TOKEN_CACHE")"
+        (umask 077; printf '%s' "$TOKEN" > "$TOKEN_CACHE")
+        chmod 600 "$TOKEN_CACHE"
     fi
 
-    # 4. Fetch New Token (assigned separately from `local` so a failing aws command isn't masked)
-    if ! NEW_TOKEN=$(aws codeartifact get-authorization-token \
-        --domain "$DOMAIN" \
-        --profile "$PROFILE" \
-        --region us-east-1 \
-        ${OWNER:+--domain-owner "$OWNER"} \
-        --query authorizationToken \
-        --output text 2>/dev/null) || [[ -z "$NEW_TOKEN" ]]; then
-        echo "⚠️  Could not get a CodeArtifact token for domain '$DOMAIN' (profile '$PROFILE')." >&2
-        return 1
-    fi
+    # 6. Export credentials for every configured index.
+    # uv reads UV_INDEX_<NAME>_USERNAME/PASSWORD, NAME uppercased with '-' -> '_'.
+    for index in "${INDEXES[@]}"; do
+        var="UV_INDEX_$(printf '%s' "$index" | tr '[:lower:]-' '[:upper:]_')"
+        export "${var}_USERNAME=aws"
+        export "${var}_PASSWORD=$TOKEN"
+    done
 
-    # 5. Save (readable only by you) and Export
-    mkdir -p "$(dirname "$TOKEN_CACHE")"
-    (umask 077; printf '%s' "$NEW_TOKEN" > "$TOKEN_CACHE")
-    chmod 600 "$TOKEN_CACHE"
-    export UV_INDEX_CODEARTIFACT_USERNAME="aws"
-    export UV_INDEX_CODEARTIFACT_PASSWORD="$NEW_TOKEN"
+    # 7. pip: first repo in PIP_INDEXES is the main index, the rest are extras.
+    # (Avoids array indexing, which is 0-based in bash and 1-based in zsh.)
+    if (( ${#PIP_INDEXES[@]} )); then
+        if [[ -z "$OWNER" ]]; then
+            echo "⚠️  OWNER must be set in $CONFIG_FILE to build pip index URLs." >&2
+            return 1
+        fi
+        local repo url main=""
+        local -a extras=()
+        for repo in "${PIP_INDEXES[@]}"; do
+            url="https://aws:${TOKEN}@${DOMAIN}-${OWNER}.d.codeartifact.${REGION}.amazonaws.com/pypi/${repo}/simple/"
+            if [[ -z "$main" ]]; then main="$url"; else extras+=("$url"); fi
+        done
+        export PIP_INDEX_URL="$main"
+        if (( ${#extras[@]} )); then
+            export PIP_EXTRA_INDEX_URL="${extras[*]}"
+        else
+            unset PIP_EXTRA_INDEX_URL
+        fi
+    fi
 }
 
 refresh_uv_token
